@@ -184,6 +184,13 @@ type GroupInfo struct {
 	MaxMemberCount_  int
 	GroupCreateTime_ int64
 	GroupLevel_      int
+
+	// OpenID 是 QQ 官方协议下该群的 openid（其他协议为空）。它是官方模式下
+	// 内部群号与群名称/头像之间唯一稳定的关联；WebUI 只读展示，不落库。
+	OpenID string
+	// Avatar 是该群的头像 URL。官方群信息接口不保证返回，取不到时由 WebUI
+	// 生成占位头像；其他协议不填。
+	Avatar string
 }
 
 func (g *GroupInfo) FindMember(uin int64) *GroupMemberInfo {

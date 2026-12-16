@@ -464,6 +464,7 @@ type groupRecord struct {
 	OpenID         string
 	ID             int64
 	Name           string
+	Avatar         string // 仅内存缓存（来自群信息接口）；不写入状态文件
 	MemberCount    int
 	MaxMemberCount int
 	AddedAt        int64
@@ -619,6 +620,21 @@ func (g *groupRegistry) recordInfo(openid, name string, memberCount, maxMemberCo
 	}
 	rec.InfoKnown = true
 	g.dirty = true
+}
+
+// recordAvatar 记下群头像 URL。头像只用于 WebUI 展示，**不写状态文件**：
+// 状态文件保存的是 ID 映射与群清单，加字段会改变它的磁盘格式。
+func (g *groupRegistry) recordAvatar(openid, avatar string) {
+	if g == nil || openid == "" || avatar == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rec, ok := g.byOpenID[openid]
+	if !ok || rec.Avatar == avatar {
+		return
+	}
+	rec.Avatar = avatar
 }
 
 // learnMember 从事件里学一个群成员（官方群成员接口实测 11253，只能用事件拼）。
@@ -2304,6 +2320,11 @@ func (a *QQOfficialAdapter) fetchGroupInfo(openid string) error {
 		GroupName       string `json:"group_name"`
 		GroupMemberNum  int    `json:"group_member_num"`
 		GroupFingerMemo string `json:"group_finger_memo"`
+		// 头像字段官方文档未列出，但不同版本的接口/沙箱可能返回其中一种；
+		// 有就用，没有就由 WebUI 生成占位头像，不影响群名称。
+		GroupAvatar    string `json:"group_avatar"`
+		GroupAvatarURL string `json:"group_avatar_url"`
+		GroupIcon      string `json:"group_icon"`
 	}
 	if err := a.client.GetJSON(ctx, fmt.Sprintf(PathGroupInfo, openid), &resp); err != nil {
 		if apiErr, ok := AsAPIError(err); ok && apiErr.IsPermission() {
@@ -2318,6 +2339,7 @@ func (a *QQOfficialAdapter) fetchGroupInfo(openid string) error {
 	}
 	a.unblockGroupInfo(openid)
 	a.groups.recordInfo(openid, resp.GroupName, resp.GroupMemberNum, 0)
+	a.groups.recordAvatar(openid, firstNonEmpty(resp.GroupAvatar, resp.GroupAvatarURL, resp.GroupIcon))
 	logger.Infof("%s: 群 %s 信息已缓存（name=%q members=%d）", ConfigKeyPrefix, openid, resp.GroupName, resp.GroupMemberNum)
 	return nil
 }
@@ -3498,6 +3520,8 @@ func (a *QQOfficialAdapter) GetGroupList() ([]*adapter.GroupInfo, error) {
 			GroupName:      rec.Name,
 			MemberCount:    rec.MemberCount,
 			MaxMemberCount: rec.MaxMemberCount,
+			OpenID:         rec.OpenID,
+			Avatar:         rec.Avatar,
 		})
 	}
 	return out, nil
@@ -3614,6 +3638,8 @@ func (a *QQOfficialAdapter) GetGroupInfo(groupID int64) (*adapter.GroupInfo, err
 		MemberCount:    rec.MemberCount,
 		MaxMemberCount: rec.MaxMemberCount,
 		Members:        nil,
+		OpenID:         rec.OpenID,
+		Avatar:         rec.Avatar,
 	}, nil
 }
 

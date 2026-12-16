@@ -676,6 +676,6 @@ func (s *Server) finishQQOfficialLogin(sess *loginSession, res *qqofficial.QRBin
 	if adapter.GetAdapterType() == adapter.AdapterTypeQQOfficial {
 		sess.setState(loginStateConfirmed, "绑定成功，凭据已保存并连接")
 	} else {
-		sess.setState(loginStateConfirmed, "绑定凭据已保存；当前使用其他协议，切换协议需要单独迁移运行数据")
+		sess.setState(loginStateConfirmed, "绑定凭据已保存；当前使用其他协议，可到配置页切换接入方式在线生效")
 	}
 }

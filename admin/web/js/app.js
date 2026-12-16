@@ -712,41 +712,135 @@ function setSSE(on) {
 
 /* ===== 订阅管理 ===== */
 let subsCache = [];
+// 折叠状态按内部群号保存：刷新列表（编辑/删除后）保持用户展开的群。
+const collapsedSubGroups = new Set();
+
+function subGroupKey(code) { return String(code); }
+
+// groupSubscriptions 把同一个内部群号的订阅聚成一个大条目：
+//   - official=true 时条目头显示群头像 + 群名称 + 内部群号 + openid 摘要；
+//   - 其他协议只显示群号（群号本身就是真实群号）。
+function groupSubscriptions(subs) {
+  const groups = new Map();
+  subs.forEach((s, index) => {
+    const key = subGroupKey(s.groupCode);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        code: s.groupCode,
+        official: !!s.official,
+        name: s.groupName || '',
+        avatar: s.groupAvatar || '',
+        openId: s.groupOpenId || '',
+        display: s.groupDisplay || String(s.groupCode),
+        items: [],
+      };
+      groups.set(key, group);
+    }
+    group.items.push({ sub: s, index });
+  });
+  return Array.from(groups.values());
+}
+
+// subsGroupAvatarHTML 优先使用官方接口给出的群头像；拿不到时用群名首字与
+// 稳定色生成占位头像（纯 CSS，不请求外部资源、不落盘）。
+function subsGroupAvatarHTML(group) {
+  const label = (group.name || group.display || String(group.code)).trim().slice(0, 1) || '群';
+  if (group.avatar) {
+    return '<img class="subs-group-avatar" src="' + esc(group.avatar) + '" alt="' + esc(group.name || label) + '" loading="lazy" referrerpolicy="no-referrer">';
+  }
+  let hash = 0;
+  const seed = group.name || String(group.code);
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return '<span class="subs-group-avatar subs-group-avatar-gen" style="--avatar-hue:' + (hash % 360) + '">' + esc(label) + '</span>';
+}
+
+function subItemHTML(item) {
+  const s = item.sub;
+  return `
+    <div class="subs-item" data-act="edit" data-i="${item.index}" title="点击编辑该订阅">
+      <span class="site-badge">${esc((PLATFORM_META[s.site] || {}).name || s.site)}</span>
+      <span class="subs-item-id mono">${esc(s.id)}</span>
+      <span class="subs-item-name">${esc(s.name || '—')}</span>
+      <span class="site-badge">${esc(SUB_TYPE_NAMES[s.type] || s.type)}</span>
+      <span class="subs-item-actions">
+        <button class="btn ghost sm" data-act="edit" data-i="${item.index}">编辑</button>
+        <button class="btn ghost sm danger" data-act="del" data-i="${item.index}">删除</button>
+      </span>
+    </div>`;
+}
+
+function subsGroupHTML(group) {
+  const collapsed = collapsedSubGroups.has(group.key);
+  const title = group.official && group.openId ? '群号 ' + group.code + ' · openid ' + group.openId : '群号 ' + group.code;
+  // 官机条目：头像 + 群名称 + 内部群号/openid；非官机只显示群号。
+  const head = group.official
+    ? `${subsGroupAvatarHTML(group)}
+        <div class="subs-group-main">
+          <div class="subs-group-name">${esc(group.name || group.display)}</div>
+          <div class="subs-group-meta">内部群号 ${esc(group.code)}${group.openId ? ' · openid ' + esc(group.openId.slice(0, 12)) + (group.openId.length > 12 ? '…' : '') : ''}</div>
+        </div>`
+    : `<div class="subs-group-main"><div class="subs-group-name">群号 ${esc(group.code)}</div></div>`;
+  return `
+    <div class="subs-group${collapsed ? ' collapsed' : ''}" data-group="${esc(group.key)}">
+      <div class="subs-group-head" data-group-toggle="${esc(group.key)}" role="button" tabindex="0" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(title)} · 点击折叠/展开">
+        ${head}
+        <span class="subs-group-count">${group.items.length} 条订阅</span>
+        <svg class="subs-group-chevron btn-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+      <div class="subs-group-items">
+        ${group.items.map(subItemHTML).join('')}
+      </div>
+    </div>`;
+}
 
 async function loadSubscriptions() {
-  const tbody = $('#subs-tbody');
+  const container = $('#subs-groups');
   try {
     const subs = await apiJSON('/api/v1/subs/list');
     subsCache = subs || [];
     if (!subsCache.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty"><svg class="btn-ic" style="width:32px;height:32px;opacity:.45"><use href="#i-list"/></svg><br>暂无订阅，点击右上角「添加订阅」</td></tr>';
+      container.innerHTML = '<div class="empty"><svg class="btn-ic" style="width:32px;height:32px;opacity:.45"><use href="#i-list"/></svg><br>暂无订阅，点击右上角「添加订阅」</div>';
       return;
     }
-    tbody.innerHTML = subsCache.map((s, i) => `
-      <tr>
-        <td><span class="site-badge">${esc((PLATFORM_META[s.site] || {}).name || s.site)}</span></td>
-        <td class="mono">${esc(s.id)}</td>
-        <td>${esc(s.name || '—')}</td>
-        <td class="mono">${esc(s.groupCode)}</td>
-        <td><span class="site-badge">${esc(SUB_TYPE_NAMES[s.type] || s.type)}</span></td>
-        <td class="td-actions">
-          <button class="btn ghost sm" data-act="edit" data-i="${i}">编辑</button>
-          <button class="btn ghost sm danger" data-act="del" data-i="${i}">删除</button>
-        </td>
-      </tr>`).join('');
+    container.innerHTML = groupSubscriptions(subsCache).map(subsGroupHTML).join('');
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    container.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
   }
 }
 
+function toggleSubGroup(key) {
+  const card = Array.from(document.querySelectorAll('.subs-group')).find((el) => el.dataset.group === key);
+  if (!card) return;
+  const collapsed = card.classList.toggle('collapsed');
+  const head = card.querySelector('.subs-group-head');
+  if (head) head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  if (collapsed) collapsedSubGroups.add(key); else collapsedSubGroups.delete(key);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-  $('#subs-tbody').addEventListener('click', (e) => {
+  $('#subs-groups').addEventListener('click', (e) => {
+    // 群条目头：折叠/展开该群；条目内的订阅行：点击即编辑该订阅；
+    // 行内按钮优先（编辑/删除）。
+    const toggle = e.target.closest('[data-group-toggle]');
+    if (toggle) {
+      toggleSubGroup(toggle.dataset.groupToggle);
+      return;
+    }
     const btn = e.target.closest('button[data-act]');
-    if (!btn) return;
-    const s = subsCache[+btn.dataset.i];
-    if (!s) return;
-    if (btn.dataset.act === 'edit') openEditSub(s);
-    else removeSub(s);
+    if (btn) {
+      const s = subsCache[+btn.dataset.i];
+      if (!s) return;
+      if (btn.dataset.act === 'edit') openEditSub(s);
+      else removeSub(s);
+      return;
+    }
+    const row = e.target.closest('.subs-item[data-act="edit"]');
+    if (row) {
+      const s = subsCache[+row.dataset.i];
+      if (s) openEditSub(s);
+    }
   });
   $('#add-sub-btn').addEventListener('click', openAddSub);
   $('#sub-modal-close').addEventListener('click', hideSubModal);
@@ -754,7 +848,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function hideSubModal() { $('#sub-modal').classList.add('hidden'); }
 
-function subFormHTML(site, id, group, types) {
+function subFormHTML(site, id, group, types, groupName) {
   return `
     <div class="form-group">
       <h4 class="form-group-title">订阅对象</h4>
@@ -769,6 +863,7 @@ function subFormHTML(site, id, group, types) {
       <h4 class="form-group-title">推送目标</h4>
       <div class="form-row"><label>群号</label>
         <input id="sub-group" class="input" value="${esc(group)}" placeholder="例如 123456789"></div>
+      ${groupName ? `<p class="field-hint">群名称：${esc(groupName)}</p>` : ''}
     </div>
     <div class="form-group">
       <h4 class="form-group-title">订阅类型</h4>
@@ -796,7 +891,7 @@ function openEditSub(s) {
     .filter((x) => x.site === s.site && String(x.id) === String(s.id) && String(x.groupCode) === String(s.groupCode))
     .map((x) => x.type);
   $('#sub-modal-title').textContent = '编辑订阅';
-  $('#sub-modal-body').innerHTML = subFormHTML(s.site, s.id, s.groupCode, types);
+  $('#sub-modal-body').innerHTML = subFormHTML(s.site, s.id, s.groupCode, types, s.groupName);
   bindSubModal(types);
   $('#sub-modal').classList.remove('hidden');
 }
@@ -845,7 +940,7 @@ function bindSubModal(existingTypes) {
 }
 
 async function removeSub(s) {
-  if (!confirm(`确认删除 ${(PLATFORM_META[s.site] || {}).name || s.site} / ${s.id}（群 ${s.groupCode}）的 ${SUB_TYPE_NAMES[s.type] || s.type} 订阅？`)) return;
+  if (!confirm(`确认删除 ${(PLATFORM_META[s.site] || {}).name || s.site} / ${s.id}（群 ${s.groupDisplay || s.groupCode}）的 ${SUB_TYPE_NAMES[s.type] || s.type} 订阅？`)) return;
   try {
     await apiJSON('/api/v1/subs/remove', {
       method: 'POST',
@@ -1128,7 +1223,7 @@ const CONFIG_SCHEMA = [
           qqofficial: 'QQ 开放平台（官方机器人）',
           satori: 'Satori（兼容实现端）',
         },
-        hint: '决定 Bot 用什么协议连 IM。同协议的连接配置可在线更新；跨协议切换需迁移运行数据。' },
+        hint: '决定 Bot 用什么协议连 IM。切换接入方式会在线替换连接，无需重启；订阅里的群号/账号仍按原协议保存，跨协议后可能需要重新建立。' },
     ]},
     { title: 'OneBot 11 / Satori 连接', fields: [
       { path: 'websocket.mode', label: '连接方向', type: 'select', options: ['ws-server','ws-reverse'], def: 'ws-server',
@@ -1285,7 +1380,7 @@ function adapterBannerHTML(mode) {
   const name = ADAPTER_NAMES[key] || key;
   const icon = key === 'qqofficial' ? 'i-robot' : 'i-plug';
   return `<span class="adapter-banner-icon"><svg class="btn-ic"><use href="#${icon}"/></svg></span>` +
-    `<span class="adapter-banner-main">配置中的接入方式：<b>${esc(name)}</b><small>同协议的连接配置可在线更新；跨协议切换涉及运行数据迁移</small></span>` +
+    `<span class="adapter-banner-main">配置中的接入方式：<b>${esc(name)}</b><small>切换接入方式会在线替换连接；订阅里的群号/账号仍按原协议保存</small></span>` +
     `<span class="adapter-banner-tag">${key === 'qqofficial' ? '官方机器人' : key === 'satori' ? 'Satori 协议' : 'OneBot 协议'}</span>`;
 }
 
@@ -2243,7 +2338,7 @@ function loginActionsHTML(done, site) {
     '<button class="btn' + (done ? ' primary' : '') + '" id="login-cancel">' + (done ? '关闭' : '取消') + '</button>' +
     '</div>' +
     (done ? '' : '<p class="config-note">' + (loginSite === 'qqofficial'
-      ? '扫码成功后会保存凭据。当前使用 QQ 开放平台时可在线应用，其他协议会继续运行。'
+      ? '扫码成功后会保存凭据。当前使用 QQ 开放平台时可在线应用，其他协议会继续运行，可到配置页切换接入方式。'
       : '扫码成功后会保存并在线应用凭据，不需要再点保存。') + '</p>');
 }
 
@@ -2814,7 +2909,7 @@ function renderSetupSummary() {
   } else {
     html += '<div class="ss-row"><span>接入方式</span><b>保留 ' + esc(ADAPTER_NAMES[setupCurrentAdapter] || setupCurrentAdapter) + '</b></div>';
   }
-  $('#setup-summary').innerHTML = html + '<p class="ss-note">当前协议的连接配置可在线应用；切换协议需要另行迁移运行数据。</p>';
+  $('#setup-summary').innerHTML = html + '<p class="ss-note">切换接入方式会在线替换连接，无需重启；订阅里的群号/账号仍按原协议保存。</p>';
 }
 
 function gotoSetupStep(n) {

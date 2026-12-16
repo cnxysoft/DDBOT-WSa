@@ -19,7 +19,14 @@ type adapterGeneration struct {
 // ReloadableAdapter keeps Messenger and event subscriptions stable while a
 // connection is rebuilt. Reloads briefly disconnect: new requests return
 // ErrRequestNotSent until commit/rollback, while existing requests finish first.
-// Changing protocol or identity requires a separate data migration and is refused.
+//
+// A reload may also replace the protocol itself (adapter.mode): the old adapter
+// is stopped and the candidate is built for the new protocol, so the welcome
+// wizard can switch OneBot 11 <-> Satori <-> QQ 官方 without restarting the
+// process. Protocol-specific state (ID maps, message caches, passive-reply
+// ledgers) cannot cross that boundary, so only same-protocol reloads adopt the
+// previous instance. Changing the bot identity inside one protocol still needs a
+// separate data migration and is refused.
 type ReloadableAdapter struct {
 	opMu      sync.Mutex
 	mu        sync.Mutex
@@ -157,6 +164,11 @@ func (r *ReloadableAdapter) Stop() error {
 // candidate. Invoke exactly one returned closure after persistence succeeds or
 // fails. No Config mutation is performed by these closures. Both are idempotent.
 // Start/Stop/event callbacks never run with the state mutex held.
+//
+// A different `name` is a protocol switch: the stopped adapter is replaced by a
+// fresh one for the new protocol. Same-protocol state adoption and identity
+// validation are skipped because those ledgers are protocol-specific; the
+// identity gate for QQ official AppID changes lives in the lsp layer.
 func (r *ReloadableAdapter) PrepareReload(name, identity string, build AdapterBuilder) (func(), func(), error) {
 	r.opMu.Lock()
 	r.mu.Lock()
@@ -166,12 +178,15 @@ func (r *ReloadableAdapter) PrepareReload(name, identity string, build AdapterBu
 		r.opMu.Unlock()
 		return nil, nil, fmt.Errorf("adapter is not ready for live reload")
 	}
+	// 协议切换 = 换一套传输实现，旧实例的 ID 映射、消息缓存和被动回复账本都不能复用；
+	// 同协议重连才继承这些状态。身份校验只对同协议有意义，跨协议由 lsp 层的指纹闸负责。
+	protocolSwitch := name != old.adapter.GetAdapterName()
 	initialIdentity := adapterIdentity(old.adapter)
 	initialBinding := !r.started && initialIdentity == "" && r.lastError != nil
-	if name != old.adapter.GetAdapterName() || (identity != initialIdentity && !initialBinding) {
+	if !protocolSwitch && identity != initialIdentity && !initialBinding {
 		r.mu.Unlock()
 		r.opMu.Unlock()
-		return nil, nil, fmt.Errorf("adapter protocol or bot identity cannot change during live reload; migrate its data separately")
+		return nil, nil, fmt.Errorf("adapter bot identity cannot change during live reload; migrate its data separately")
 	}
 	r.pending = true
 	old.events.disable()
@@ -187,10 +202,10 @@ func (r *ReloadableAdapter) PrepareReload(name, identity string, build AdapterBu
 	if err == nil && newAdapter == nil {
 		err = fmt.Errorf("adapter builder returned nil")
 	}
-	if err == nil && (newAdapter.GetAdapterName() != name || adapterIdentity(newAdapter) != identity) {
+	if err == nil && (newAdapter.GetAdapterName() != name || (!protocolSwitch && adapterIdentity(newAdapter) != identity)) {
 		err = fmt.Errorf("adapter candidate does not match its declared protocol or identity")
 	}
-	if err == nil {
+	if err == nil && !protocolSwitch {
 		if adopter, ok := newAdapter.(interface{ AdoptReloadState(Adapter) error }); ok && !initialBinding {
 			err = adopter.AdoptReloadState(old.adapter)
 		}
@@ -203,7 +218,7 @@ func (r *ReloadableAdapter) PrepareReload(name, identity string, build AdapterBu
 			err = newAdapter.Start()
 		}
 	}
-	if err == nil {
+	if err == nil && !protocolSwitch {
 		if validator, ok := newAdapter.(interface{ ValidateReloadIdentity(Adapter) error }); ok {
 			err = validator.ValidateReloadIdentity(old.adapter)
 		}
@@ -254,7 +269,9 @@ func (r *ReloadableAdapter) restore(build AdapterBuilder) error {
 	if err == nil && a == nil {
 		err = fmt.Errorf("adapter rollback builder returned nil")
 	}
-	if err == nil {
+	// 旧构建器总是重建旧协议；只有和旧实例同协议时才继承协议私有状态。
+	sameProtocol := err == nil && previous != nil && a.GetAdapterName() == previous.GetAdapterName()
+	if sameProtocol {
 		if adopter, ok := a.(interface{ AdoptReloadState(Adapter) error }); ok {
 			err = adopter.AdoptReloadState(previous)
 		}
@@ -267,7 +284,7 @@ func (r *ReloadableAdapter) restore(build AdapterBuilder) error {
 			err = a.Start()
 		}
 	}
-	if err == nil {
+	if err == nil && sameProtocol {
 		if validator, ok := a.(interface{ ValidateReloadIdentity(Adapter) error }); ok {
 			err = validator.ValidateReloadIdentity(previous)
 		}

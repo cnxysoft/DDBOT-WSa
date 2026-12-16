@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/cnxysoft/DDBOT-WSa/lsp/concern"
 	"github.com/cnxysoft/DDBOT-WSa/lsp/concern_type"
 	"github.com/cnxysoft/DDBOT-WSa/lsp/mmsg"
+	localutils "github.com/cnxysoft/DDBOT-WSa/utils"
 	"github.com/ghodss/yaml"
 	"github.com/sirupsen/logrus"
 	"go.uber.org/atomic"
@@ -66,10 +68,12 @@ func parseIdToString(id interface{}) string {
 }
 
 type RemoveSubRequest struct {
-	Site      string      `json:"site"`
-	ID        interface{} `json:"id"`
-	Type      string      `json:"type"`
-	GroupCode int64       `json:"groupCode"`
+	Site string      `json:"site"`
+	ID   interface{} `json:"id"`
+	Type string      `json:"type"`
+	// GroupCode 同时接受数字和数字字符串：群号是订阅的存储主键，
+	// 不能因为前端/第三方客户端把它序列化成字符串就删不掉订阅。
+	GroupCode interface{} `json:"groupCode"`
 }
 
 type GetSubConfigRequest struct {
@@ -92,11 +96,37 @@ type ConfigUpdateRequest struct {
 }
 
 type SubInfo struct {
-	ID        interface{} `json:"id"`
-	Type      string      `json:"type"`
-	Site      string      `json:"site"`
-	GroupCode int64       `json:"groupCode"`
-	Name      string      `json:"name"`
+	ID   interface{} `json:"id"`
+	Type string      `json:"type"`
+	Site string      `json:"site"`
+	// GroupCode 是订阅在 .lsp.db 里的群号主键：QQ 官方模式下是内部群号，
+	// 其他协议下就是真实群号/频道号。增删改一律使用这个值。
+	GroupCode int64  `json:"groupCode"`
+	Name      string `json:"name"`
+	// GroupName 是机器人缓存里的群名称（QQ 官方模式下由事件/状态文件积累）。
+	GroupName string `json:"groupName"`
+	// GroupDisplay 是订阅列表「群」列的展示文本：QQ 官方模式优先群名称，
+	// 其他模式（以及拿不到名称时）回退到群号，避免把内部群号当成人能看懂的群。
+	GroupDisplay string `json:"groupDisplay"`
+	// GroupOpenID 是 QQ 官方模式下的群 openid，仅用于面板展示与缓存（ui.json），
+	// 不写入 .lsp.db，也不改变它的结构。
+	GroupOpenID string `json:"groupOpenId,omitempty"`
+	// GroupAvatar 是群头像 URL；官方接口不保证返回，WebUI 拿不到时生成占位头像。
+	GroupAvatar string `json:"groupAvatar,omitempty"`
+	// Official 标记当前运行的是 QQ 官方协议：WebUI 据此决定「群」列显示
+	// 群名称/头像（官方）还是群号（OneBot / Satori）。
+	Official bool `json:"official"`
+}
+
+// subGroupDisplay 决定「群」列展示什么。QQ 官方模式的内部群号对用户没有意义，
+// 名称可用时显示名称；OneBot / Satori 的群号本身就是真实群号，保持原样。
+func subGroupDisplay(official bool, name string, groupCode int64) string {
+	if official {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			return trimmed
+		}
+	}
+	return fmt.Sprintf("%d", groupCode)
 }
 
 // LogInfo SSE 日志流与内存环形缓冲的条目结构
@@ -188,8 +218,8 @@ type Health struct {
 const (
 	// defaultAdminAddr 与示例配置保持一致：默认只监听本机，不把面板暴露到局域网。
 	defaultAdminAddr = "127.0.0.1:15631"
-	// docsWebUI 面板说明文档。面板默认关闭，未启用时若不给出入口，用户升级后
-	// 完全无从发现这个功能（老 application.yaml 里通常没有 admin 段）。
+	// docsWebUI 面板说明文档。面板默认开启（仅监听回环地址），
+	// 用户升级后也能从启动日志找到入口。
 	docsWebUI = "https://kizunerwe.github.io/DDBOT-WSa-docs/deploy/webui/"
 )
 
@@ -223,8 +253,9 @@ func Start(online *atomic.Bool, alive *atomic.Bool) (*Server, error) {
 	activeServerMu.Lock()
 	activeServer = s
 	activeServerMu.Unlock()
-	if !config.GlobalConfig.GetBool("admin.enable") {
-		logrus.Infof("Web 管理面板未启用；可修改 admin.enable 自动启用，说明见 %s", docsWebUI)
+	// 默认开启（仅监听回环地址）；显式 admin.enable: false 才关闭。
+	if !adminEnabled(config.GlobalConfig.Snapshot()) {
+		logrus.Infof("Web 管理面板未启用；可在配置里设置 admin.enable: true 打开，说明见 %s", docsWebUI)
 		return nil, nil
 	}
 	addr := configuredAdminAddr(config.GlobalConfig.Snapshot())
@@ -530,6 +561,10 @@ func (s *Server) handleSubsSummary(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleSubsList(w http.ResponseWriter, r *http.Request) {
 	subs := make([]SubInfo, 0) // 空列表返回 [] 而非 null
+	// 只有 QQ 官方模式需要把内部群号翻译成群名称/头像；其他协议的群号本身可读。
+	official := adapter.GetAdapterType() == adapter.AdapterTypeQQOfficial
+	var directory map[string]UIGroupRecord
+	updates := make(map[string]UIGroupRecord)
 	for _, c := range concern.ListConcern() {
 		sm := c.GetStateManager()
 		groupCodes, ids, ctypes, err := sm.ListConcernState(func(groupCode int64, id interface{}, p concern_type.Type) bool { return true })
@@ -542,16 +577,58 @@ func (s *Server) handleSubsList(w http.ResponseWriter, r *http.Request) {
 				if info, err := c.Get(ids[i]); err == nil && info != nil {
 					name = info.GetName()
 				}
-				subs = append(subs, SubInfo{
-					ID:        ids[i],
-					Type:      ctypes[i].String(),
-					Site:      c.Site(),
-					GroupCode: groupCodes[i],
-					Name:      name,
-				})
+				groupCode := groupCodes[i]
+				groupName, groupOpenID, groupAvatar := "", "", ""
+				if official {
+					// 展示缓存来自 ui.json（只读，不动 .lsp.db 与状态文件）；
+					// 机器人缓存里有更新值时覆盖它。
+					if directory == nil {
+						directory = loadGroupDirectory()
+					}
+					if cached, ok := directory[fmt.Sprintf("%d", groupCode)]; ok {
+						groupName, groupOpenID, groupAvatar = cached.Name, cached.OpenID, cached.Avatar
+					}
+					if group := localutils.GetBot().FindGroup(groupCode); group != nil {
+						if v := strings.TrimSpace(group.Name); v != "" {
+							groupName = v
+						}
+						if v := strings.TrimSpace(group.OpenID); v != "" {
+							groupOpenID = v
+						}
+						if v := strings.TrimSpace(group.Avatar); v != "" {
+							groupAvatar = v
+						}
+						updates[fmt.Sprintf("%d", groupCode)] = UIGroupRecord{
+							OpenID: groupOpenID,
+							Name:   groupName,
+							Avatar: groupAvatar,
+						}
+					}
+				}
+				// 同一个 (群, 订阅对象) 同时订阅直播和动态时，.lsp.db 里存的是
+				// 合并类型（live/news）。WebUI 的编辑/删除按单个类型操作，
+				// 这里必须拆成一条一条，否则「取消勾选动态」会被当成新增 live，
+				// 触发 already exists。
+				for _, ctype := range ctypes[i].Split() {
+					subs = append(subs, SubInfo{
+						ID:           ids[i],
+						Type:         ctype.String(),
+						Site:         c.Site(),
+						GroupCode:    groupCode,
+						Name:         name,
+						GroupName:    groupName,
+						GroupDisplay: subGroupDisplay(official, groupName, groupCode),
+						GroupOpenID:  groupOpenID,
+						GroupAvatar:  groupAvatar,
+						Official:     official,
+					})
+				}
 			}
 		}
 	}
+	// 把本次解析到的群展示信息写回 ui.json：重启后适配器群缓存还没加载时，
+	// 面板仍能显示上次的群名称/头像/openid。只写展示缓存，不碰 .lsp.db。
+	rememberGroups(updates)
 	_ = json.NewEncoder(w).Encode(subs)
 }
 
@@ -662,8 +739,14 @@ func (s *Server) handleRemoveSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := &mockMsgCtx{groupCode: req.GroupCode}
-	_, err = targetConcern.Remove(ctx, req.GroupCode, parsedId, concernType)
+	groupCode, err := parseSubGroupCode(req.GroupCode)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	ctx := &mockMsgCtx{groupCode: groupCode}
+	_, err = targetConcern.Remove(ctx, groupCode, parsedId, concernType)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -671,6 +754,20 @@ func (s *Server) handleRemoveSub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "success"})
+}
+
+// parseSubGroupCode 把 groupCode 统一成 int64。群号是订阅在 .lsp.db 里的存储主键，
+// 数字、数字字符串和 json.Number 都要接受——仅因为序列化形态不同就删不掉订阅，
+// 会表现成「官机模式下 WebUI 删除订阅无效」。
+func parseSubGroupCode(v interface{}) (int64, error) {
+	if v == nil {
+		return 0, fmt.Errorf("Invalid groupCode")
+	}
+	code, err := strconv.ParseInt(strings.TrimSpace(parseIdToString(v)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("Invalid groupCode: %v", err)
+	}
+	return code, nil
 }
 
 func (s *Server) handleSubConfig(w http.ResponseWriter, r *http.Request) {

@@ -23,12 +23,16 @@ func (s *Server) prepareConfigNavigation(data []byte) func() *configNavigation {
 		return unchanged // Validation owns the error response.
 	}
 	previous := config.GlobalConfig.Snapshot()
-	enabled := v.GetBool("admin.enable")
+	// 与 Start / 运行时重载保持一致：未写 admin.enable 视为默认开启。
+	enabled := true
+	if v.IsSet("admin.enable") {
+		enabled = v.GetBool("admin.enable")
+	}
 	addr := v.GetString("admin.addr")
 	if addr == "" {
 		addr = defaultAdminAddr
 	}
-	if enabled == previous.GetBool("admin.enable") && addr == configuredAdminAddr(previous) {
+	if enabled == adminEnabled(previous) && addr == configuredAdminAddr(previous) {
 		return unchanged
 	}
 	s.runtimeMu.Lock()

@@ -22,6 +22,17 @@ func configuredAdminAddr(s *config.Snapshot) string {
 	return defaultAdminAddr
 }
 
+// adminEnabled 判断 Web 管理面板是否启用。
+//
+// 未配置时按默认开启处理（默认只监听 127.0.0.1，安全且开箱可用）；
+// 只有显式写 admin.enable: false 才关闭，兼容升级上来的旧配置文件。
+func adminEnabled(s *config.Snapshot) bool {
+	if s == nil || !s.IsSet("admin.enable") {
+		return true
+	}
+	return s.GetBool("admin.enable")
+}
+
 // serve is called while the lifecycle owner has exclusive access.
 func (s *Server) serve(ln net.Listener) {
 	h := &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
@@ -67,10 +78,10 @@ func PrepareRuntimeReload(previous, next *config.Snapshot) (func(), func(), erro
 }
 
 func (s *Server) prepareRuntimeReload(previous, next *config.Snapshot) (func(), func(), error) {
-	enabled := next.GetBool("admin.enable")
+	enabled := adminEnabled(next)
 	addr := configuredAdminAddr(next)
 	token := next.GetString("admin.token")
-	if enabled == previous.GetBool("admin.enable") && addr == configuredAdminAddr(previous) && token == previous.GetString("admin.token") {
+	if enabled == adminEnabled(previous) && addr == configuredAdminAddr(previous) && token == previous.GetString("admin.token") {
 		return nil, nil, nil
 	}
 	s.runtimeMu.Lock()

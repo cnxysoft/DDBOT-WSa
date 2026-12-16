@@ -53,7 +53,7 @@ func newGroupInfoPlatform(t *testing.T) *groupInfoPlatform {
 			_, _ = w.Write([]byte(`{"message":"应用无接口访问权限","code":11253,"err_code":40012010}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"group_openid":"` + openid + `","group_name":"好群","group_member_num":7}`))
+		_, _ = w.Write([]byte(`{"group_openid":"` + openid + `","group_name":"好群","group_member_num":7,"group_avatar":"https://example.com/group-avatar.png"}`))
 	}))
 	t.Cleanup(p.Server.Close)
 	return p
@@ -70,6 +70,42 @@ func (p *groupInfoPlatform) dump() string {
 	defer p.mu.Unlock()
 	b, _ := json.Marshal(p.calls)
 	return string(b)
+}
+
+// TestGroupInfoExposesOpenIDAndAvatar 固定「内部群号 -> openid / 名称 / 头像」的
+// 展示链路：WebUI 只拿到内部群号，必须能从群清单里取到 openid 与头像。
+func TestGroupInfoExposesOpenIDAndAvatar(t *testing.T) {
+	p := newGroupInfoPlatform(t)
+	a := newSendTestAdapter(t, p.Server.URL)
+	groupID := a.groups.ensure(cooldownGoodGroup)
+
+	info, err := a.GetGroupInfo(groupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.OpenID != cooldownGoodGroup || info.Name != "好群" {
+		t.Fatalf("群信息 = %+v", info)
+	}
+	if info.Avatar != "https://example.com/group-avatar.png" {
+		t.Fatalf("群头像 = %q", info.Avatar)
+	}
+
+	list, err := a.GetGroupList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, g := range list {
+		if g.Code == groupID {
+			found = true
+			if g.OpenID != cooldownGoodGroup || g.Avatar != "https://example.com/group-avatar.png" {
+				t.Fatalf("群列表条目 = %+v", g)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("群列表里没有内部群号 %d：%+v", groupID, list)
+	}
 }
 
 // TestGroupInfoPermissionCooldownIsPerGroup：一个群撞上权限错误，不许把别的群一起挡住。

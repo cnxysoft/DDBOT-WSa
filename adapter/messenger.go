@@ -995,6 +995,8 @@ func (m *Messenger) ReloadGroupList() error {
 			GroupLevel:      g.GroupLevel,
 			Members:         make([]*GroupMemberInfo, 0),
 			Client:          m,
+			OpenID:          g.OpenID,
+			Avatar:          g.Avatar,
 		})
 	}
 
@@ -1323,6 +1325,8 @@ func (m *Messenger) GetGroupInfo(groupCode int64) (*GroupInfo, error) {
 		GroupLevel:      info.GroupLevel,
 		OwnerUin:        info.OwnerUin,
 		Client:          m,
+		OpenID:          info.OpenID,
+		Avatar:          info.Avatar,
 	}, nil
 }
 

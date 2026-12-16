@@ -96,8 +96,10 @@ func prepareRuntimeResources(previous, next *config.Snapshot) (func(), func(), e
 		{"微博会话", weibo.PrepareRuntimeReload},
 		{"WebUI监听", admin.PrepareRuntimeReload},
 		// Connections are last: all earlier fallible preparation has finished
-		// before the brief disconnection of the active adapter.
-		{"Bot连接（协议、QQ AppID及状态路径须保持一致）", prepareBotConnection},
+		// before the brief disconnection of the active adapter. Protocol switches
+		// (adapter.mode) are applied here as well; the QQ official AppID identity
+		// gate still lives in prepareBotConnection.
+		{"Bot连接（协议、QQ AppID及状态路径）", prepareBotConnection},
 	})
 }
 

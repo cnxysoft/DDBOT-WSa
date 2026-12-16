@@ -19,6 +19,23 @@ func adminSnapshot(enabled bool, addr, token string) *config.Snapshot {
 	return (&config.Config{Viper: v}).Snapshot()
 }
 
+// 未配置 admin.enable 时默认开启 WebUI；显式 false 才关闭。
+func TestAdminEnabledDefaultsOn(t *testing.T) {
+	if !adminEnabled((&config.Config{Viper: viper.New()}).Snapshot()) {
+		t.Fatal("未配置 admin.enable 应默认开启")
+	}
+	off := viper.New()
+	off.Set("admin.enable", false)
+	if adminEnabled((&config.Config{Viper: off}).Snapshot()) {
+		t.Fatal("显式 admin.enable: false 应关闭")
+	}
+	on := viper.New()
+	on.Set("admin.enable", true)
+	if !adminEnabled((&config.Config{Viper: on}).Snapshot()) {
+		t.Fatal("显式 admin.enable: true 应开启")
+	}
+}
+
 func TestAdminRuntimeReloadRetainsListenerOnFailureAndAbort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -35,4 +35,6 @@ func TestExampleConfigValid(t *testing.T) {
 	assert.Equal(t, "ws-server", v.GetString("websocket.mode"))
 	assert.Equal(t, "info", v.GetString("logLevel"))
 	assert.Equal(t, "warning", v.GetString("ffmpeg.logLevel"))
+	// WebUI 默认开启（只监听回环地址）；需要关闭时用户显式写 false。
+	assert.True(t, v.GetBool("admin.enable"))
 }

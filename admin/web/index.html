@@ -90,7 +90,7 @@
       <div class="setup-pane" id="setup-pane-1">
         <div class="setup-hero"><svg class="btn-ic"><use href="#i-switch"/></svg></div>
         <h3 class="setup-title">首次使用：选择协议端</h3>
-        <p class="setup-desc">选择接入方式，或保留现有连接并仅设置管理密码。已运行的实例跨协议切换时需先迁移运行数据。</p>
+        <p class="setup-desc">选择接入方式，或保留现有连接并仅设置管理密码。切换接入方式会在线替换连接，无需重启。</p>
 
         <div class="adapter-grid" id="setup-adapter">
           <button type="button" class="adapter-card active" data-adapter="onebot-v11">
@@ -294,10 +294,7 @@
             <button id="add-sub-btn" class="btn primary sm"><svg class="btn-ic"><use href="#i-plus"/></svg>添加订阅</button>
           </div>
           <div id="subs-table-wrap" class="table-wrap">
-            <table class="table" id="subs-table">
-              <thead><tr><th>平台</th><th>ID</th><th>名称</th><th>群号</th><th>类型</th><th class="th-actions">操作</th></tr></thead>
-              <tbody id="subs-tbody"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody>
-            </table>
+            <div id="subs-groups" class="subs-groups"><div class="empty">加载中…</div></div>
           </div>
         </div>
       </section>
