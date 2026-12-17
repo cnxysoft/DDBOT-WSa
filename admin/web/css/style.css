@@ -67,7 +67,6 @@ body {
     radial-gradient(circle at 92% 8%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 36%),
     radial-gradient(circle at 50% 102%, color-mix(in srgb, var(--accent-3) 12%, transparent), transparent 42%),
     var(--bg);
-  background-attachment: fixed;
   color: var(--text);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
@@ -96,7 +95,6 @@ body {
     radial-gradient(ellipse 55% 45% at 86% 90%, color-mix(in srgb, var(--accent-2) 24%, transparent), transparent 70%),
     radial-gradient(ellipse 40% 35% at 80% 6%, color-mix(in srgb, var(--accent-3) 18%, transparent), transparent 70%),
     color-mix(in srgb, var(--bg) 88%, #000);
-  backdrop-filter: blur(6px);
 }
 
 .login-card {
@@ -117,7 +115,6 @@ body {
   width: 96px;
   height: 96px;
   margin: -6px auto 8px;
-  animation: floaty 4.5s ease-in-out infinite;
   filter: drop-shadow(0 10px 18px color-mix(in srgb, var(--accent) 28%, transparent));
 }
 .login-mascot svg { width: 100%; height: 100%; display: block; }
@@ -549,7 +546,6 @@ body {
   content: "🌸";
   font-size: 15px;
   -webkit-text-fill-color: initial;
-  animation: floaty 5s ease-in-out infinite;
 }
 .logo span { color: var(--accent); }
 
@@ -613,7 +609,6 @@ body {
   border: 1.5px solid var(--border);
   border-radius: 20px;
   background: color-mix(in srgb, var(--bg-soft) 88%, transparent);
-  backdrop-filter: blur(14px);
   box-shadow: var(--shadow-soft);
   position: sticky;
   top: 14px;
@@ -719,7 +714,7 @@ body {
   letter-spacing: .3px;
 }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background .3s; }
-.dot.on { background: var(--ok); animation: pulse 2s infinite; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
 .dot.off { background: var(--err); }
 @keyframes pulse {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); }
@@ -968,7 +963,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   top: 84px;
   z-index: 5;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(12px);
   padding: 10px 0;
   margin: -8px 0 0;
 }
@@ -1077,7 +1071,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   inset: 0;
   z-index: 130;
   background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1106,7 +1099,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   top: 0;
   z-index: 2;
   background: color-mix(in srgb, var(--card) 92%, transparent);
-  backdrop-filter: blur(8px);
   border-radius: 24px 24px 0 0;
 }
 .modal-head h3 { font-size: 15px; font-weight: 800; }
@@ -1286,7 +1278,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   right: 10%;
   height: 65%;
   background: radial-gradient(50% 90% at 50% 20%, rgba(255, 255, 255, .09), transparent 75%);
-  filter: blur(14px);
   pointer-events: none;
 }
 .platform-card:hover {
@@ -1577,11 +1568,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   position: absolute;
   inset: 0;
   background: linear-gradient(90deg, transparent, var(--accent-soft), transparent);
-  animation: shimmer 1.6s infinite;
-}
-@keyframes shimmer {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
+  opacity: .55;
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -1602,7 +1589,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   inset: 0;
   z-index: 55;
   background: rgba(15, 8, 25, .45);
-  backdrop-filter: blur(2px);
 }
 .sidebar-backdrop.show { display: block; }
 
@@ -1620,9 +1606,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
   height: 100%;
   object-fit: cover;
   opacity: var(--bg-opacity, .85);
-  filter: blur(var(--bg-blur, 0px)) saturate(1.06);
-  transform: scale(1.06);
   transition: opacity .25s ease;
+}
+.bg-layer.has-blur img {
+  filter: blur(var(--bg-blur, 0px));
+  transform: scale(1.06);
 }
 .bg-layer::after {
   content: "";
@@ -1704,9 +1692,7 @@ body.has-custom-bg .login-overlay {
   background:
     radial-gradient(ellipse 55% 45% at 16% 10%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
     radial-gradient(ellipse 55% 45% at 86% 90%, color-mix(in srgb, var(--accent-2) 18%, transparent), transparent 70%),
-    color-mix(in srgb, var(--bg) 28%, transparent) !important;
-  backdrop-filter: blur(3px) saturate(1.1);
-  -webkit-backdrop-filter: blur(3px) saturate(1.1);
+    color-mix(in srgb, var(--bg) 55%, transparent) !important;
 }
 body.has-custom-bg .sidebar,
 body.has-custom-bg .topbar,
@@ -1731,32 +1717,28 @@ body.has-custom-bg .ss-row,
 body.has-custom-bg .ns-row {
   background:
     linear-gradient(160deg,
-      color-mix(in srgb, var(--card-raised) 52%, transparent),
-      color-mix(in srgb, var(--card) 34%, transparent)) !important;
-  backdrop-filter: blur(18px) saturate(1.35);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+      color-mix(in srgb, var(--card-raised) 78%, transparent),
+      color-mix(in srgb, var(--card) 60%, transparent)) !important;
   border-color: color-mix(in srgb, var(--accent) 24%, transparent) !important;
   box-shadow: 0 18px 45px -28px rgba(0, 0, 0, .55), inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent);
 }
 body.has-custom-bg .sidebar {
   background:
     linear-gradient(180deg,
-      color-mix(in srgb, var(--bg-soft) 58%, transparent),
-      color-mix(in srgb, var(--card) 36%, transparent)) !important;
+      color-mix(in srgb, var(--bg-soft) 80%, transparent),
+      color-mix(in srgb, var(--card) 64%, transparent)) !important;
 }
 body.has-custom-bg .topbar {
-  background: color-mix(in srgb, var(--bg-soft) 38%, transparent) !important;
+  background: color-mix(in srgb, var(--bg-soft) 72%, transparent) !important;
 }
 body.has-custom-bg .config-toolbar {
-  background: color-mix(in srgb, var(--bg-soft) 34%, transparent) !important;
+  background: color-mix(in srgb, var(--bg-soft) 72%, transparent) !important;
 }
 body.has-custom-bg .login-card {
   background:
     linear-gradient(160deg,
-      color-mix(in srgb, var(--card-raised) 56%, transparent),
-      color-mix(in srgb, var(--card) 32%, transparent)) !important;
-  backdrop-filter: blur(24px) saturate(1.35);
-  -webkit-backdrop-filter: blur(24px) saturate(1.35);
+      color-mix(in srgb, var(--card-raised) 78%, transparent),
+      color-mix(in srgb, var(--card) 60%, transparent)) !important;
   box-shadow:
     0 30px 80px -36px rgba(0, 0, 0, .65),
     0 0 0 6px color-mix(in srgb, var(--accent) 7%, transparent),
@@ -1765,25 +1747,21 @@ body.has-custom-bg .login-card {
 body.has-custom-bg .platform-card {
   background:
     radial-gradient(120% 120% at 100% 0%, color-mix(in srgb, var(--pc, var(--accent)) 22%, transparent), transparent 60%),
-    color-mix(in srgb, var(--card) 32%, transparent) !important;
+    color-mix(in srgb, var(--card) 62%, transparent) !important;
 }
 body.has-custom-bg .input,
 body.has-custom-bg .code-area,
 body.has-custom-bg .tmpl-textarea,
 body.has-custom-bg .log-view,
 body.has-custom-bg .config-tabs {
-  background: color-mix(in srgb, var(--bg) 34%, transparent) !important;
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  background: color-mix(in srgb, var(--bg) 70%, transparent) !important;
 }
 body.has-custom-bg .card:hover,
 body.has-custom-bg .platform-card:hover {
   border-color: color-mix(in srgb, var(--accent) 48%, transparent) !important;
 }
 body.has-custom-bg .btn {
-  background: color-mix(in srgb, var(--card) 32%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--card) 72%, transparent);
 }
 body.has-custom-bg .btn.primary {
   background: linear-gradient(135deg,
@@ -1794,8 +1772,6 @@ body.has-custom-bg .tab.active {
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--accent) 76%, transparent),
     color-mix(in srgb, var(--accent-2) 72%, transparent));
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 body.has-custom-bg .adapter-card.active {
   background:
@@ -1809,9 +1785,7 @@ body.has-custom-bg .setup-theme-btn.active {
 body.has-custom-bg .setup-step,
 body.has-custom-bg .chip-var,
 body.has-custom-bg .perm-cmd-head {
-  background: color-mix(in srgb, var(--card) 40%, transparent) !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--card) 72%, transparent) !important;
 }
 body.has-custom-bg .setup-step b {
   background: color-mix(in srgb, var(--bg-soft) 40%, transparent);
@@ -1825,7 +1799,7 @@ body.has-custom-bg .toggle-slider {
   background: color-mix(in srgb, var(--bg) 30%, transparent);
 }
 body.has-custom-bg .modal-head {
-  background: color-mix(in srgb, var(--card) 45%, transparent) !important;
+  background: color-mix(in srgb, var(--card) 72%, transparent) !important;
 }
 body.has-custom-bg .table tbody tr:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);

@@ -3,6 +3,25 @@ window.PushPage = (() => {
   let sseConnected = false;
   let inited = false;
   let buffer = []; // 前端缓冲（SSE 回放 + 实时），上限 500
+  let renderScheduled = false;
+
+  function isActive() {
+    return !!$('#page-pushes')?.classList.contains('active');
+  }
+
+  function canRender() {
+    return isActive() && !document.hidden;
+  }
+
+  // SSE 推送事件可能连续到达；合并到下一帧，且隐藏页完全不更新 DOM。
+  function scheduleRender() {
+    if (renderScheduled) return;
+    renderScheduled = true;
+    requestAnimationFrame(() => {
+      renderScheduled = false;
+      if (canRender()) render();
+    });
+  }
 
   const STATUS_META = {
     sent: { text: '已发送', cls: 'ok' },
@@ -78,7 +97,7 @@ window.PushPage = (() => {
   function append(e) {
     buffer.push(e);
     if (buffer.length > 500) buffer.shift();
-    render();
+    if (canRender()) scheduleRender();
   }
 
   function setSSE(on) {
@@ -95,7 +114,7 @@ window.PushPage = (() => {
   }
 
   const stream = createAuthStream('/api/v1/pushes/stream', setSSE, append,
-    () => $('#page-pushes')?.classList.contains('active'));
+    () => isActive() && !document.hidden);
 
   // dedupeKey：SSE 回放可能与 REST 历史重叠，按内容特征去重
   function dedupeKey(e) {
@@ -113,7 +132,7 @@ window.PushPage = (() => {
       }
       buffer.sort((a, b) => new Date(a.time) - new Date(b.time));
       if (buffer.length > 500) buffer = buffer.slice(-500);
-      render();
+      if (canRender()) render();
     } catch (e) { /* 静默：SSE 仍工作 */ }
   }
 
@@ -123,5 +142,15 @@ window.PushPage = (() => {
     if (!sseConnected) stream.connect();
   }
 
-  return { enter, stop: stream.stop };
+  function leave() {
+    stream.stop();
+  }
+
+  function sync() {
+    if (!isActive()) return;
+    render();
+    if (!sseConnected) stream.connect();
+  }
+
+  return { enter, stop: stream.stop, leave, sync };
 })();
