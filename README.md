@@ -43,11 +43,12 @@ DDBOT-WSa 是基于 DDBOT-ws 的修改版本，通过 WebSocket 连接 OneBot 11
 #    https://github.com/cnxysoft/DDBOT-WSa/releases
 
 # 2. 首次运行（自动生成 application.yaml/ui.json）
-./DDBOT
-可根据控制台提示,进入Webui进入简易配置模式。
+# ./DDBOT
+# 可根据控制台提示,进入Webui进入简易配置模式。
 
 # 3. 让 OneBot 实现端反向连接到 DDBOT
 #    ws://127.0.0.1:15630/ws
+
 # 4. 如果选择官机模式按Webui引导页方式设置即可。
 
 # 5. 私聊 BOT 发送 /whosyourdaddy 设置管理员
