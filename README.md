@@ -16,7 +16,7 @@
 
 DDBOT-WSa 是基于 DDBOT-ws 的修改版本，通过 WebSocket 连接 OneBot 11 兼容实现端，把 B 站、斗鱼、虎牙、ACFun、YouTube、微博、推特、抖音等平台的直播/动态更新推送到 IM 群。
 
-兼容 LLOneBot / NapCat / Lagrange / Lagrange PMHQ / go-cqhttp 等 OneBot 11 实现端。
+兼容 OneBot v11 实现端与QQ开放平台等实现方式。
 
 > DDBOT **不是聊天机器人**。它只在「订阅对象有更新」和「答复命令」时主动发言，交互被刻意设计成最小程度，正常聊天永远不会误触。
 
@@ -42,15 +42,17 @@ DDBOT-WSa 是基于 DDBOT-ws 的修改版本，通过 WebSocket 连接 OneBot 11
 # 1. 下载对应平台的预编译版本
 #    https://github.com/cnxysoft/DDBOT-WSa/releases
 
-# 2. 首次运行（自动生成 device.json 和 application.yaml）
+# 2. 首次运行（自动生成 application.yaml/ui.json）
 ./DDBOT
+可根据控制台提示,进入Webui进入简易配置模式。
 
 # 3. 让 OneBot 实现端反向连接到 DDBOT
 #    ws://127.0.0.1:15630/ws
+# 4. 如果选择官机模式按Webui引导页方式设置即可。
 
-# 4. 私聊 BOT 发送 /whosyourdaddy 设置管理员
+# 5. 私聊 BOT 发送 /whosyourdaddy 设置管理员
 
-# 5. 群内发送 /watch <UID> 订阅，开播后自动推送
+# 6. 群内发送 /watch <UID> 订阅，开播后自动推送
 ```
 
 首次启动会生成默认配置（模板已启用），并显示 B 站扫码二维码，用 B 站 App 扫描登录即可开始订阅。不配 B 站账号时订阅数建议不超过 5 个。
@@ -73,7 +75,7 @@ DDBOT-WSa 是基于 DDBOT-ws 的修改版本，通过 WebSocket 连接 OneBot 11
 | 链接 | 说明 |
 |------|------|
 | [快速开始](https://kizunerwe.github.io/DDBOT-WSa-docs/quickstart/) | 下载运行 → 连接 OneBot → 完成第一次订阅 |
-| [部署与连接](https://kizunerwe.github.io/DDBOT-WSa-docs/deploy/intro/) | 安装、首次配置、对接 LLBot/NapCat/Lagrange，媒体与 FFmpeg，从纯血迁移 |
+| [部署与连接](https://kizunerwe.github.io/DDBOT-WSa-docs/deploy/intro/) | 安装、首次配置、对接 OneBot v11，媒体与 FFmpeg，从纯血迁移 |
 | [命令手册](https://kizunerwe.github.io/DDBOT-WSa-docs/commands/) | 所有命令速查与详解（watch / config / grant / silence 等） |
 | [配置参考](https://kizunerwe.github.io/DDBOT-WSa-docs/config/) | application.yaml 全字段说明（B 站、推特、抖音、代理、模板开关等） |
 | [模板系统](https://kizunerwe.github.io/DDBOT-WSa-docs/template/) | 自定义推送/命令/事件格式，全部模板函数，定时消息 |
