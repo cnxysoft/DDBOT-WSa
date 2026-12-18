@@ -14,6 +14,8 @@ let logPaused = false;
 const logBuffer = [];      // 全量日志（上限 800）
 const LOG_LIMIT = 800;
 const DASH_LOG_KEEP = 15;  // 仪表盘保留条数
+let logFilterQuery = '';
+let logFilterLevels = new Set(['trace', 'debug', 'info', 'warning', 'error']);
 
 const SITES = ['bilibili', 'douyu', 'huya', 'youtube', 'weibo', 'twitter', 'douyin', 'acfun', 'twitch', 'twitcasting', 'xhs', 'xhh'];
 const SUB_TYPES = ['live', 'news'];
@@ -269,6 +271,11 @@ const PAGE_TITLES = {
   dashboard: '仪表盘', subscriptions: '订阅管理', logs: '实时日志', pushes: '推送记录', config: '配置',
 };
 
+function currentPage() {
+  const section = document.querySelector('.page.active');
+  return section ? section.id.replace(/^page-/, '') : '';
+}
+
 function route() {
   let page = (location.hash || '#/dashboard').replace('#/', '') || 'dashboard';
   if (!PAGE_TITLES[page]) page = 'dashboard';
@@ -282,10 +289,27 @@ function route() {
   closeTemplateModal();
   if (typeof closePlatformModal === 'function') closePlatformModal();
   hideSubModal();
-  if (!token || adminNavigation) return;
+  const canRun = !!token && !adminNavigation;
+  if (page === 'dashboard') {
+    if (canRun) {
+      startDashboardTimer();
+      renderDashboardLogs();
+      if (!sseConnected) connectLogs();
+    } else {
+      stopDashboardTimer();
+    }
+  } else {
+    stopDashboardTimer();
+  }
+  if (page !== 'pushes' && window.PushPage) window.PushPage.leave?.();
+  if (!canRun) return;
   if (page === 'subscriptions') loadSubscriptions();
   if (page === 'config') loadConfig();
-  if (page === 'logs') { scrollToBottom(); if (!sseConnected) connectLogs(); }
+  if (page === 'logs') {
+    rerenderLogs();
+    scrollToBottom();
+    if (!sseConnected) connectLogs();
+  }
   if (page === 'pushes' && window.PushPage) PushPage.enter();
 }
 
@@ -383,6 +407,7 @@ function applyBackground() {
   const position = uiSettings.backgroundPosition || 'center';
   if (!url) {
     layer.classList.add('hidden');
+    layer.classList.remove('has-blur');
     document.body.classList.remove('has-custom-bg');
     img.removeAttribute('src');
     return;
@@ -390,6 +415,8 @@ function applyBackground() {
   layer.style.setProperty('--bg-blur', blur + 'px');
   layer.style.setProperty('--bg-opacity', String(opacity / 100));
   layer.style.setProperty('--bg-mask', String(mask / 100));
+  // 模糊由用户按需开启；默认不创建全屏滤镜层，降低常驻 GPU 开销。
+  layer.classList.toggle('has-blur', blur > 0);
   img.style.objectPosition = position;
   img.src = url;
   layer.classList.remove('hidden');
@@ -589,11 +616,35 @@ async function resetBackground() {
 
 /* ===== 仪表盘 ===== */
 const numAnimState = {}; // 数字滚动补间的当前值缓存
+const reduceMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function dashboardActive() {
+  return !!token && !adminNavigation && !document.hidden &&
+    $('#page-dashboard')?.classList.contains('active');
+}
+
+function startDashboardTimer() {
+  if (!dashboardActive()) return;
+  refreshDashboard();
+  if (dashboardTimer === null) dashboardTimer = setInterval(refreshDashboard, 5000);
+}
+
+function stopDashboardTimer() {
+  if (dashboardTimer !== null) {
+    clearInterval(dashboardTimer);
+    dashboardTimer = null;
+  }
+}
 
 function animateNumber(el, to) {
   if (!el) return;
   const from = numAnimState[el.id] ?? 0;
   cancelAnimationFrame(el._raf);
+  if (reduceMotionMedia.matches || from === to) {
+    el.textContent = to;
+    numAnimState[el.id] = to;
+    return;
+  }
   const start = performance.now(), dur = 650;
   const step = (t) => {
     const p = Math.min((t - start) / dur, 1);
@@ -610,8 +661,17 @@ function unskeleton(id) {
   if (el) el.classList.remove('skeleton');
 }
 
+// 只在实际变化时写 DOM，避免每 5 秒刷新触发无意义的重排/重绘。
+function setTextIfChanged(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function setHTMLIfChanged(el, html) {
+  if (el && el.innerHTML !== html) el.innerHTML = html;
+}
+
 async function refreshDashboard() {
-  if (!token || adminNavigation) return;
+  if (!dashboardActive()) return;
   const session = authSession();
   try {
     const [ob, st, sum] = await Promise.all([
@@ -619,39 +679,46 @@ async function refreshDashboard() {
       apiJSON('/api/v1/status'),
       apiJSON('/api/v1/subs/summary'),
     ]);
-    if (!isCurrentAuth(session)) return;
-    $('#ob-status').className = 'dot ' + (ob.online ? 'on' : 'off');
-    $('#ob-text').textContent = ob.online ? '在线' : '离线';
+    if (!isCurrentAuth(session) || !dashboardActive()) return;
+    const statusEl = $('#ob-status');
+    const statusClass = 'dot ' + (ob.online ? 'on' : 'off');
+    if (statusEl && statusEl.className !== statusClass) statusEl.className = statusClass;
+    setTextIfChanged($('#ob-text'), ob.online ? '在线' : '离线');
     // 接入方式由后端 adapter.mode 决定：同一份面板可以跑 OneBot / QQ 开放平台 / Satori
     const adapterName = st.adapterMode === 'qqofficial' ? 'QQ 开放平台'
       : st.adapterMode === 'satori' ? 'Satori' : 'OneBot 11';
-    $('#ob-label').textContent = adapterName + ' 连接';
+    setTextIfChanged($('#ob-label'), adapterName + ' 连接');
     const adapterBadge = $('#adapter-badge');
-    if (adapterBadge) adapterBadge.textContent = adapterName;
-    $('#ob-sub').textContent = (st.concernsStatus ? Object.keys(st.concernsStatus).length : 0) + ' 个平台已加载';
+    setTextIfChanged(adapterBadge, adapterName);
+    setTextIfChanged($('#ob-sub'),
+      (st.concernsStatus ? Object.keys(st.concernsStatus).length : 0) + ' 个平台已加载');
     unskeleton('#uptime');
-    $('#uptime').textContent = fmtDuration(st.uptime / 1e9);
-    $('#sub-count').textContent = (st.subscriptions || 0) + ' 条订阅';
+    setTextIfChanged($('#uptime'), fmtDuration(st.uptime / 1e9));
+    setTextIfChanged($('#sub-count'), (st.subscriptions || 0) + ' 条订阅');
     unskeleton('#subs-total');
     animateNumber($('#subs-total'), sum.total ?? 0);
     const bySite = sum.bySite || {};
-    $('#subs-bysite').innerHTML = Object.keys(bySite).length
+    setHTMLIfChanged($('#subs-bysite'), Object.keys(bySite).length
       ? Object.entries(bySite).map(([k, v]) => `<span class="site-badge">${esc(k)} ${v}</span>`).join('')
-      : '暂无订阅';
+      : '暂无订阅');
   } catch (e) {
-    if (!isCurrentAuth(session)) return;
+    if (!isCurrentAuth(session) || !dashboardActive()) return;
     unskeleton('#uptime');
     unskeleton('#subs-total');
-    $('#ob-text').textContent = '获取失败';
+    setTextIfChanged($('#ob-text'), '获取失败');
   }
 }
 
 /* ===== 日志（SSE） ===== */
-function logVisible(entry) {
-  const q = ($('#log-search')?.value || '').toLowerCase();
+function syncLogFilters() {
+  logFilterQuery = ($('#log-search')?.value || '').toLowerCase();
   const boxes = document.querySelectorAll('#log-levels input:checked');
-  const levels = new Set(Array.from(boxes).map((b) => b.value));
-  return levels.has(entry.level) && (!q || entry.message.toLowerCase().includes(q));
+  logFilterLevels = new Set(Array.from(boxes).map((b) => b.value));
+}
+
+function logVisible(entry) {
+  return logFilterLevels.has(entry.level) &&
+    (!logFilterQuery || entry.message.toLowerCase().includes(logFilterQuery));
 }
 
 function renderLogLine(entry) {
@@ -672,20 +739,35 @@ function scrollToBottom() {
 function appendLog(entry) {
   logBuffer.push(entry);
   if (logBuffer.length > LOG_LIMIT) logBuffer.splice(0, logBuffer.length - LOG_LIMIT);
-  // 日志页（仅可见行渲染，控制 DOM 数量）
-  const stream = $('#log-stream');
-  if (stream && logVisible(entry)) {
-    stream.appendChild(renderLogLine(entry));
-    while (stream.childElementCount > LOG_LIMIT) stream.removeChild(stream.firstChild);
-    scrollToBottom();
+  // 日志页仅在当前可见时渲染，隐藏页只更新内存缓冲区。
+  if (currentPage() === 'logs' && !document.hidden) {
+    const stream = $('#log-stream');
+    if (stream && logVisible(entry)) {
+      stream.appendChild(renderLogLine(entry));
+      while (stream.childElementCount > LOG_LIMIT) stream.removeChild(stream.firstChild);
+      scrollToBottom();
+    }
   }
-  // 仪表盘最近日志
+  // 仪表盘最近日志同样只在仪表盘可见时更新；切回时从缓冲区重建。
+  if (dashboardActive()) appendDashboardLog(entry);
+}
+
+function appendDashboardLog(entry) {
   const dash = $('#dash-logs');
-  if (dash) {
-    dash.appendChild(renderLogLine(entry));
-    while (dash.childElementCount > DASH_LOG_KEEP) dash.removeChild(dash.firstChild);
-    if ($('#page-dashboard').classList.contains('active')) dash.scrollTop = dash.scrollHeight;
-  }
+  if (!dash) return;
+  dash.appendChild(renderLogLine(entry));
+  while (dash.childElementCount > DASH_LOG_KEEP) dash.removeChild(dash.firstChild);
+  dash.scrollTop = dash.scrollHeight;
+}
+
+function renderDashboardLogs() {
+  if (!dashboardActive()) return;
+  const dash = $('#dash-logs');
+  if (!dash) return;
+  const frag = document.createDocumentFragment();
+  for (const e of logBuffer.slice(-DASH_LOG_KEEP)) frag.appendChild(renderLogLine(e));
+  dash.replaceChildren(frag);
+  dash.scrollTop = dash.scrollHeight;
 }
 
 function rerenderLogs() {
@@ -697,7 +779,7 @@ function rerenderLogs() {
 }
 
 const logStream = createAuthStream('/api/v1/logs/stream', setSSE, appendLog,
-  () => $('#page-logs')?.classList.contains('active'));
+  () => !document.hidden && (currentPage() === 'logs' || currentPage() === 'dashboard'));
 
 function connectLogs() { return logStream.connect(); }
 
@@ -2428,6 +2510,7 @@ async function startPlatformLogin(site, opts = {}) {
 // 不能再来动界面 —— 否则它会劫持弹层、掐掉新会话的轮询，还弹一条莫名其妙的成功提示。
 async function pollLoginStatus(sid) {
   if (!sid || loginSession !== sid) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
   const session = loginSessionAuth;
   if (!isCurrentAuth(session)) return;
   let r;
@@ -2520,10 +2603,6 @@ function accountCardHTML(site, acc) {
 /* ===== 启动 ===== */
 function boot() {
   if (adminNavigation) return;
-  refreshDashboard();
-  if (dashboardTimer !== null) clearInterval(dashboardTimer);
-  dashboardTimer = setInterval(refreshDashboard, 5000);
-  if (!sseConnected) connectLogs();
   route();
 }
 
@@ -2775,8 +2854,15 @@ document.addEventListener('DOMContentLoaded', () => {
     else if ($('#bg-modal') && !$('#bg-modal').classList.contains('hidden')) closeBgModal();
   });
 
-  $('#log-search').addEventListener('input', rerenderLogs);
-  document.querySelectorAll('#log-levels input').forEach((b) => b.addEventListener('change', rerenderLogs));
+  syncLogFilters();
+  $('#log-search').addEventListener('input', () => {
+    syncLogFilters();
+    rerenderLogs();
+  });
+  document.querySelectorAll('#log-levels input').forEach((b) => b.addEventListener('change', () => {
+    syncLogFilters();
+    rerenderLogs();
+  }));
   $('#log-pause').addEventListener('click', () => {
     logPaused = !logPaused;
     $('#log-pause').textContent = logPaused ? '继续' : '暂停';
@@ -2788,6 +2874,23 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   window.addEventListener('hashchange', route);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopDashboardTimer();
+      return;
+    }
+    const page = currentPage();
+    if (page === 'dashboard') {
+      startDashboardTimer();
+      renderDashboardLogs();
+      if (!sseConnected) connectLogs();
+    } else if (page === 'logs') {
+      rerenderLogs();
+      if (!sseConnected) connectLogs();
+    } else if (page === 'pushes' && window.PushPage) {
+      window.PushPage.sync?.();
+    }
+  });
 
   bindSetupWizard();
   // 启动入口：先探测是否需要初始化（admin.token 未设置），需要则向导优先于登录层
