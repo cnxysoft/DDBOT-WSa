@@ -1520,7 +1520,8 @@ function renderField(f) {
     row.className = 'form-row set-row set-row-bool';
     const def = original !== undefined ? original : f.def;
     row.innerHTML = labelCol;
-    const wrap = document.createElement('span');
+    // 必须用 label 包住 input：点击滑块/文字时由浏览器原生切换复选框。
+    const wrap = document.createElement('label');
     wrap.className = 'toggle';
     wrap.innerHTML = `<input type="checkbox" data-path="${esc(f.path)}" ${def ? 'checked' : ''}><span class="toggle-slider"></span>`;
     row.appendChild(wrap);
@@ -2154,7 +2155,7 @@ function renderPermPanel(panel) {
     `<h4 class="form-group-title">全局静默</h4>` +
     `<div class="form-row set-row set-row-bool"><div class="label-col"><label>开启全局静默</label>` +
     `<div class="field-hint">开启后 bot 在所有群停止推送，命令仍可响应</div></div>` +
-    `<span class="toggle"><input type="checkbox" id="perm-silence-global"><span class="toggle-slider"></span></span></div>` +
+    `<label class="toggle"><input type="checkbox" id="perm-silence-global"><span class="toggle-slider"></span></label></div>` +
     `</div>` +
     `<div class="form-group">` +
     `<h4 class="form-group-title">群管理</h4>` +
@@ -2206,7 +2207,7 @@ async function loadPermGroup() {
       `<h4 class="form-group-title">群静默</h4>` +
       `<div class="form-row set-row set-row-bool"><div class="label-col"><label>开启本群静默</label>` +
       `<div class="field-hint">开启后本群停止推送</div></div>` +
-      `<span class="toggle"><input type="checkbox" data-perm-silence-group ${ga.groupSilence ? 'checked' : ''}><span class="toggle-slider"></span></span></div>` +
+      `<label class="toggle"><input type="checkbox" data-perm-silence-group ${ga.groupSilence ? 'checked' : ''}><span class="toggle-slider"></span></label></div>` +
       `</div>` +
       `<div class="perm-sub">` +
       `<h4 class="form-group-title">命令开关 <span class="perm-note">（全局列=所有群统一禁用；群列=仅本群的显式开关）</span></h4>` +
