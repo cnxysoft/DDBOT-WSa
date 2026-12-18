@@ -3,6 +3,7 @@ window.PushPage = (() => {
   let sseConnected = false;
   let inited = false;
   let buffer = []; // 前端缓冲（SSE 回放 + 实时），上限 500
+  const seen = new Set();
   let renderScheduled = false;
 
   function isActive() {
@@ -85,6 +86,7 @@ window.PushPage = (() => {
   function render() {
     const tbody = $('#push-tbody');
     if (!tbody) return;
+    normalizeBuffer();
     fillSiteOptions();
     const siteF = $('#push-site-filter').value;
     const statusF = $('#push-status-filter').value;
@@ -94,9 +96,31 @@ window.PushPage = (() => {
       : '<tr><td colspan="7" class="empty">暂无推送记录</td></tr>';
   }
 
-  function append(e) {
+  // 唯一键包含时间：SSE 每次（重）连接都会回放环形缓冲，同一记录会重复到达；
+  // 不同时间但内容相同的推送则是真实的多条记录，不能误合并。
+  function entryKey(e) {
+    return [e.time || '', e.site || '', e.type || '', e.groupCode ?? '', e.target || '', e.summary || '', e.status || ''].join('|');
+  }
+
+  function normalizeBuffer() {
+    buffer.sort((a, b) => new Date(a.time) - new Date(b.time));
+    while (buffer.length > 500) {
+      seen.delete(entryKey(buffer.shift()));
+    }
+  }
+
+  function rememberEntry(e) {
+    if (!e || typeof e !== 'object') return false;
+    const key = entryKey(e);
+    if (seen.has(key)) return false;
+    seen.add(key);
     buffer.push(e);
-    if (buffer.length > 500) buffer.shift();
+    return true;
+  }
+
+  function append(e) {
+    if (!rememberEntry(e)) return;
+    if (buffer.length > 500) normalizeBuffer();
     if (canRender()) scheduleRender();
   }
 
@@ -116,22 +140,13 @@ window.PushPage = (() => {
   const stream = createAuthStream('/api/v1/pushes/stream', setSSE, append,
     () => isActive() && !document.hidden);
 
-  // dedupeKey：SSE 回放可能与 REST 历史重叠，按内容特征去重
-  function dedupeKey(e) {
-    return [e.site, e.type, e.groupCode, e.target, e.summary].join('|');
-  }
-
   async function loadHistory() {
     const session = authSession();
     try {
       const data = await apiJSON('/api/v1/pushes?limit=500');
       if (!isCurrentAuth(session)) return;
-      const seen = new Set(buffer.map(dedupeKey));
-      for (const e of data.pushes || []) {
-        if (!seen.has(dedupeKey(e))) { buffer.push(e); seen.add(dedupeKey(e)); }
-      }
-      buffer.sort((a, b) => new Date(a.time) - new Date(b.time));
-      if (buffer.length > 500) buffer = buffer.slice(-500);
+      for (const e of data.pushes || []) rememberEntry(e);
+      normalizeBuffer();
       if (canRender()) render();
     } catch (e) { /* 静默：SSE 仍工作 */ }
   }
