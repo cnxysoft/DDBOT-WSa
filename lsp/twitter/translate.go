@@ -209,7 +209,9 @@ func translateWithXAPI(ctx context.Context, tweetID string) *TranslationResult {
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, bearerToken, _, _ := twitterAPI.Snapshot()
 
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOption(proxy_pool.PreferOversea),
 		requests.TimeoutOption(time.Second * 10),
 		requests.AddUAOption(runtimeGen.userAgent),
@@ -251,7 +253,7 @@ func translateWithXAPI(ctx context.Context, tweetID string) *TranslationResult {
 		return nil
 	}
 
-	decompressed, err := decompressResponse(rawResp)
+	decompressed, err := encoding.decode(rawResp)
 	if err != nil {
 		logger.WithField("TweetId", tweetID).WithError(err).Warn("X 翻译响应解压失败")
 		return nil
@@ -354,7 +356,9 @@ func googleTranslateRequest(endpoint, text, sourceLang, targetLang string) *Tran
 	form.Set("q", text)
 	form.Set("dt", "t")
 
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOption(proxy_pool.PreferOversea),
 		requests.TimeoutOption(time.Second * 10),
 		requests.AddUAOption(runtimeGen.userAgent),
@@ -378,7 +382,7 @@ func googleTranslateRequest(endpoint, text, sourceLang, targetLang string) *Tran
 	}
 
 	// 响应可能为 gzip/deflate/br 压缩，需要解压后才能解析 JSON
-	decompressed, err := decompressResponse(resp)
+	decompressed, err := encoding.decode(resp)
 	if err != nil {
 		logger.WithField("endpoint", endpoint).WithError(err).Warn("Google Translate 响应解压失败")
 		return nil

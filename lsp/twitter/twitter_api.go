@@ -23,6 +23,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/cnxysoft/DDBOT-WSa/proxy_pool"
 	"github.com/cnxysoft/DDBOT-WSa/requests"
+	"github.com/guonaihong/gout/middler"
 )
 
 const (
@@ -296,7 +297,9 @@ func (t *TwitterAPI) FetchInitialState() (screenName, mainJsUrl string, err erro
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, _, _, _ := t.Snapshot()
 
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -315,7 +318,7 @@ func (t *TwitterAPI) FetchInitialState() (screenName, mainJsUrl string, err erro
 		return "", "", fmt.Errorf("failed to fetch x.com home: %w", err)
 	}
 
-	decompressed, err := decompressResponse(resp.Bytes())
+	decompressed, err := encoding.decode(resp.Bytes())
 	if err != nil {
 		return "", "", fmt.Errorf("decompress failed: %w", err)
 	}
@@ -472,7 +475,9 @@ func (t *TwitterAPI) FetchLoggedInMainBundleUrl() (string, error) {
 
 	ct0, authToken, _, _, _ := t.Snapshot()
 
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -491,7 +496,7 @@ func (t *TwitterAPI) FetchLoggedInMainBundleUrl() (string, error) {
 		return "", fmt.Errorf("failed to fetch sw.js: %w", err)
 	}
 
-	decompressed, err := decompressResponse(resp.Bytes())
+	decompressed, err := encoding.decode(resp.Bytes())
 	if err != nil {
 		return "", fmt.Errorf("decompress sw.js failed: %w", err)
 	}
@@ -638,7 +643,9 @@ func (t *TwitterAPI) FetchAllQueryIdsFromBundle(bundleUrl string) (*QueryIdCache
 		return nil, errors.New("twitter API not configured")
 	}
 
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -655,7 +662,7 @@ func (t *TwitterAPI) FetchAllQueryIdsFromBundle(bundleUrl string) (*QueryIdCache
 		return nil, fmt.Errorf("failed to fetch Twitter bundle: %w", err)
 	}
 
-	decompressed, err := decompressResponse(resp.Bytes())
+	decompressed, err := encoding.decode(resp.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("decompress Twitter bundle failed: %w", err)
 	}
@@ -1252,7 +1259,9 @@ func (t *TwitterAPI) doPost(ctx context.Context, apiURL string, body []byte, out
 	var httpCode int
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, bearerToken, _, _ := t.Snapshot()
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -1287,7 +1296,7 @@ func (t *TwitterAPI) doPost(ctx context.Context, apiURL string, body []byte, out
 		return fmt.Errorf("POST request failed: %w", err)
 	}
 
-	decompressed, err := decompressResponse(rawResp)
+	decompressed, err := encoding.decode(rawResp)
 	if err != nil {
 		apiError()
 		return fmt.Errorf("decompress failed: %w", err)
@@ -1332,7 +1341,9 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 	var httpCode int
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, bearerToken, _, _ := t.Snapshot()
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -1368,7 +1379,7 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 		return fmt.Errorf("GET request failed: %w", err)
 	}
 
-	decompressed, err := decompressResponse(rawResp)
+	decompressed, err := encoding.decode(rawResp)
 	if err != nil {
 		apiError()
 		return fmt.Errorf("decompress failed: %w", err)
@@ -1390,20 +1401,42 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 	return nil
 }
 
-func decompressResponse(data []byte) ([]byte, error) {
-	if len(data) < 2 {
-		return data, nil
-	}
+// Brotli 没有固定的魔数。按每个请求自己的响应头选择解码器，避免将压缩数据直接传给 JSON 解析器。
+type responseEncoding string
 
-	switch {
-	case data[0] == 0x1f && data[1] == 0x8b:
-		return decompressGzip(data)
-	case data[0] == 0x78 && (data[1] == 0x9c || data[1] == 0xda || data[1] == 0x01):
-		return decompressDeflate(data)
-	case len(data) >= 4 && data[0] == 0xce && data[1] == 0xb2 && data[2] == 0xcf && data[3] == 0xfa:
+func (e *responseEncoding) capture() requests.Option {
+	return requests.WithResponseMiddleware(middler.WithResponseMiddlerFunc(func(resp *http.Response) error {
+		*e = responseEncoding(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))))
+		if resp.Uncompressed {
+			*e = "identity"
+		}
+		return nil
+	}))
+}
+
+func (e responseEncoding) decode(data []byte) ([]byte, error) {
+	switch e {
+	case "br":
 		return decompressBrotli(data)
-	default:
+	case "gzip":
+		return decompressGzip(data)
+	case "deflate":
+		return decompressDeflate(data)
+	case "identity":
 		return data, nil
+	case "":
+		// 兼容丢失 Content-Encoding 的 gzip 和 zlib 响应。
+		if len(data) >= 2 {
+			switch {
+			case data[0] == 0x1f && data[1] == 0x8b:
+				return decompressGzip(data)
+			case data[0] == 0x78 && (data[1] == 0x9c || data[1] == 0xda || data[1] == 0x01):
+				return decompressDeflate(data)
+			}
+		}
+		return data, nil
+	default:
+		return nil, fmt.Errorf("unsupported Content-Encoding %q", e)
 	}
 }
 
@@ -1860,7 +1893,9 @@ func (t *TwitterAPI) followUnfollow(ctx context.Context, userId, action string) 
 	var httpCode int
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, bearerToken, _, _ := t.Snapshot()
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -1896,7 +1931,7 @@ func (t *TwitterAPI) followUnfollow(ctx context.Context, userId, action string) 
 		return fmt.Errorf("follow/unfollow request failed: %w", err)
 	}
 
-	decompressed, err := decompressResponse(rawResp)
+	decompressed, err := encoding.decode(rawResp)
 	if err != nil {
 		apiError()
 		return fmt.Errorf("decompress failed: %w", err)
@@ -1953,6 +1988,11 @@ type UserProfileInfo struct {
 // GetUserByScreenName fetches user profile info by screen name using GraphQL API
 // Returns UserProfileInfo with following status and user details
 func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string) (*UserProfileInfo, error) {
+	return t.queryProfile(ctx, screenName, TwitterGraphQLAPI, false)
+}
+
+// 首次请求与刷新 queryId 后的重试共用同一套响应解码逻辑。
+func (t *TwitterAPI) queryProfile(ctx context.Context, screenName, baseURL string, refreshed bool) (*UserProfileInfo, error) {
 	// 等待限流器
 	if !apiWait(ctx) {
 		return nil, fmt.Errorf("aborted while waiting for rate limiter: %w", ctx.Err())
@@ -1963,7 +2003,7 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 	}
 
 	queryId := GetProfileSpotlightsQueryId()
-	apiURL := fmt.Sprintf("https://x.com/i/api/graphql/%s/ProfileSpotlightsQuery", queryId)
+	apiURL := fmt.Sprintf("%s/%s/ProfileSpotlightsQuery", baseURL, queryId)
 
 	variables := map[string]string{"screen_name": screenName}
 	reqBody := map[string]interface{}{
@@ -1977,7 +2017,9 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 	var httpCode int
 	// 取一致性快照，避免并发配置刷新导致 header 撕裂
 	ct0, authToken, bearerToken, _, _ := t.Snapshot()
+	var encoding responseEncoding
 	opts := []requests.Option{
+		encoding.capture(),
 		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
 		requests.TimeoutOption(time.Second * 30),
 		requests.AddUAOption(t.userAgent()),
@@ -1993,7 +2035,6 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 		requests.HeaderOption("sec-fetch-dest", "empty"),
 		requests.HeaderOption("sec-fetch-mode", "cors"),
 		requests.HeaderOption("sec-fetch-site", "same-origin"),
-		requests.HeaderOption("X-Twitter-Active-User", "yes"),
 		requests.HeaderOption("X-Twitter-Auth-Type", "OAuth2Session"),
 		requests.HeaderOption("Referer", fmt.Sprintf("https://x.com/%s", screenName)),
 		requests.CookieOption("ct0", ct0),
@@ -2002,6 +2043,9 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 		requests.HttpCodeOption(&httpCode),
 	}
 
+	if !refreshed {
+		opts = append(opts, requests.HeaderOption("X-Twitter-Active-User", "yes"))
+	}
 	var rawResp []byte
 	err = requests.PostBody(apiURL, reqBytes, &rawResp, opts...)
 	if err != nil {
@@ -2013,7 +2057,7 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 		return nil, fmt.Errorf("ProfileSpotlightsQuery request failed: %w", err)
 	}
 
-	decompressed, err := decompressResponse(rawResp)
+	decompressed, err := encoding.decode(rawResp)
 	if err != nil {
 		apiError()
 		return nil, fmt.Errorf("decompress failed: %w", err)
@@ -2056,130 +2100,16 @@ func (t *TwitterAPI) GetUserByScreenName(ctx context.Context, screenName string)
 		err := fmt.Errorf("ProfileSpotlightsQuery error: %s", resp.Errors[0].Message)
 		apiError()
 		// 检测 queryId 失效，自动刷新并重试一次
-		if IsQueryNotFoundError(err) {
+		if !refreshed && IsQueryNotFoundError(err) {
 			logger.Warnf("ProfileSpotlightsQuery queryId 可能失效，正在刷新...")
 			if refreshErr := t.refreshQueryIdForce(); refreshErr == nil {
 				logger.Infof("QueryId 已刷新，重试 GetUserByScreenName...")
-				return t.getUserByScreenNameWithRefresh(ctx, screenName, true)
+				return t.queryProfile(ctx, screenName, baseURL, true)
 			} else {
 				logger.Warnf("QueryId 刷新失败: %v", refreshErr)
 			}
 		}
 		return nil, err
-	}
-
-	result := &resp.Data.UserResultByScreenName.Result
-	apiSuccess()
-	return &UserProfileInfo{
-		RestID:      normalizeGraphQLUserID(result.ID),
-		ScreenName:  result.Core.ScreenName,
-		Name:        result.Core.Name,
-		IsFollowing: resp.Data.UserResultByScreenName.Result.RelationshipPerspectives.Following,
-	}, nil
-}
-
-func (t *TwitterAPI) getUserByScreenNameWithRefresh(ctx context.Context, screenName string, refreshed bool) (*UserProfileInfo, error) {
-	// 等待限流器
-	if !apiWait(ctx) {
-		return nil, fmt.Errorf("aborted while waiting for rate limiter: %w", ctx.Err())
-	}
-
-	if !t.IsEnabled() {
-		return nil, errors.New("twitter API not configured with cookies")
-	}
-
-	queryId := GetProfileSpotlightsQueryId()
-	apiURL := fmt.Sprintf("https://x.com/i/api/graphql/%s/ProfileSpotlightsQuery", queryId)
-
-	variables := map[string]string{"screen_name": screenName}
-	reqBody := map[string]interface{}{
-		"variables": variables,
-	}
-	reqBytes, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
-	}
-
-	var httpCode int
-	// 取一致性快照，避免并发配置刷新导致 header 撕裂
-	ct0, authToken, bearerToken, _, _ := t.Snapshot()
-	opts := []requests.Option{
-		requests.ProxyOptionWithGetter(proxy_pool.PreferOversea, t.proxyGetter),
-		requests.TimeoutOption(time.Second * 30),
-		requests.AddUAOption(t.userAgent()),
-		requests.HeaderOption("authorization", "Bearer "+bearerToken),
-		requests.HeaderOption("x-csrf-token", ct0),
-		requests.HeaderOption("content-type", "application/json"),
-		requests.HeaderOption("Accept", "*/*"),
-		requests.HeaderOption("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"),
-		requests.HeaderOption("Accept-Encoding", "gzip, deflate, br"),
-		requests.HeaderOption("sec-ch-ua", `"Chromium";v="149", "Not)A;Brand";v="24"`),
-		requests.HeaderOption("sec-ch-ua-mobile", "?0"),
-		requests.HeaderOption("sec-ch-ua-platform", `"Windows"`),
-		requests.HeaderOption("sec-fetch-dest", "empty"),
-		requests.HeaderOption("sec-fetch-mode", "cors"),
-		requests.HeaderOption("sec-fetch-site", "same-origin"),
-		requests.HeaderOption("X-Twitter-Auth-Type", "OAuth2Session"),
-		requests.HeaderOption("Referer", fmt.Sprintf("https://x.com/%s", screenName)),
-		requests.CookieOption("ct0", ct0),
-		requests.CookieOption("auth_token", authToken),
-		requests.RetryOption(1), // 降低重试次数
-		requests.HttpCodeOption(&httpCode),
-	}
-
-	var rawResp []byte
-	err = requests.PostBody(apiURL, reqBytes, &rawResp, opts...)
-	if err != nil {
-		if httpCode == http.StatusTooManyRequests {
-			api429()
-			return nil, fmt.Errorf("rate limit exceeded (429)")
-		}
-		apiError()
-		return nil, fmt.Errorf("ProfileSpotlightsQuery request failed: %w", err)
-	}
-
-	decompressed, err := decompressResponse(rawResp)
-	if err != nil {
-		apiError()
-		return nil, fmt.Errorf("decompress failed: %w", err)
-	}
-
-	// 检查是否包含429错误（HTTP 状态码或响应体）
-	if isRateLimited(httpCode, decompressed) {
-		api429()
-		return nil, fmt.Errorf("rate limit exceeded (429)")
-	}
-
-	var resp struct {
-		Data struct {
-			UserResultByScreenName struct {
-				Result struct {
-					Typename string `json:"__typename"`
-					Core     struct {
-						Name       string `json:"name"`
-						ScreenName string `json:"screen_name"`
-					} `json:"core"`
-					ID                       string `json:"id"`
-					RelationshipPerspectives struct {
-						Following bool `json:"following"`
-					} `json:"relationship_perspectives"`
-				} `json:"result"`
-			} `json:"user_result_by_screen_name"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-			Code    int    `json:"code"`
-		} `json:"errors"`
-	}
-
-	if err := json.Unmarshal(decompressed, &resp); err != nil {
-		apiError()
-		return nil, fmt.Errorf("failed to parse ProfileSpotlightsQuery response: %w", err)
-	}
-
-	if len(resp.Errors) > 0 {
-		apiError()
-		return nil, fmt.Errorf("ProfileSpotlightsQuery error: %s", resp.Errors[0].Message)
 	}
 
 	result := &resp.Data.UserResultByScreenName.Result
