@@ -137,3 +137,42 @@ func TestUserTweetsResponseParsingTimelineV2(t *testing.T) {
 		t.Fatal("UserTweets timeline_v2 response is not available")
 	}
 }
+
+func TestProfilePartialErrors(t *testing.T) {
+	const denied = `{"message":"Authorization: Denied by access control: Missing LdapGroup(ident-verification-data-admins); Missing LdapGroup(b4b-onboarding-admins)"}`
+	const core = `"core":{"name":"Example","screen_name":"Example"}`
+	const basic = `"id":"VXNlcjo0Mg==",` + core
+	const known = basic + `,"relationship_perspectives":{"following":true}`
+	for _, tc := range []struct {
+		name, fields, issues           string
+		needsFollow, wantOK, following bool
+	}{
+		{"public data", basic, denied, false, true, false},
+		{"known following", known, denied, true, true, true},
+		{"known unfollowed", basic + `,"relationship_perspectives":{"following":false}`, denied, true, true, false},
+		{"numeric rest id", `"rest_id":"42",` + core, denied, false, true, false},
+		{"unknown follow state", basic, denied, true, false, false},
+		{"no profile", "", denied, false, false, false},
+		{"missing id", core, denied, false, false, false},
+		{"invalid id", `"id":"opaque",` + core, denied, false, false, false},
+		{"wrong account", `"id":"42","core":{"screen_name":"other"}`, denied, false, false, false},
+		{"unavailable user", basic + `,"__typename":"UserUnavailable"`, denied, false, false, false},
+		{"other error", known, denied + `,{"message":"Not authorized"}`, false, false, false},
+		{"other permission", known, `{"message":"Authorization: Denied by access control: Missing LdapGroup(other)"}`, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"data":{"user_result_by_screen_name":{"result":{` + tc.fields + `}}},"errors":[` + tc.issues + `]}`)
+			p, err := parseProfileResponse(body, "example", tc.needsFollow)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("profile=%+v err=%v", p, err)
+			}
+			if err == nil && (p.RestID != "42" || p.IsFollowing != tc.following || p.ScreenName != "Example") {
+				t.Fatalf("unexpected profile: %+v", p)
+			}
+		})
+	}
+	_, err := parseProfileResponse([]byte(`{"errors":[{"message":"Query not found"}]}`), "example", false)
+	if !IsQueryNotFoundError(err) {
+		t.Fatalf("query refresh lost: %v", err)
+	}
+}
