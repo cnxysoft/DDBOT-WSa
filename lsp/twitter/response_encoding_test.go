@@ -90,3 +90,41 @@ func TestTwitterResponseEncoding(t *testing.T) {
 		t.Fatal("unsupported encoding accepted")
 	}
 }
+
+func TestTimelineSessionAndUnauthorized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Twitter-Auth-Type") != "OAuth2Session" || r.Header.Get("Authorization") != "Bearer example" || r.Header.Get("X-CSRF-Token") != "test-csrf" {
+			t.Error("incomplete session headers")
+		}
+		for key, want := range map[string]string{"auth_token": "test-cookie", "ct0": "test-csrf"} {
+			if c, err := r.Cookie(key); err != nil || c.Value != want {
+				t.Errorf("missing or incorrect %s", key)
+			}
+		}
+		if r.Method == "POST" {
+			io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		w.Header().Set("Content-Encoding", "br")
+		w.WriteHeader(http.StatusUnauthorized)
+		writer := brotli.NewWriter(w)
+		io.WriteString(writer, `{"errors":[{"code":32,"message":"private-test-data"}]}`)
+		writer.Close()
+	}))
+	defer server.Close()
+	api := NewTwitterAPI("test-csrf", "test-cookie", "example", "", "")
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if err := api.doPost(context.Background(), server.URL, []byte("{}"), &result); err != nil || !result.OK {
+		t.Fatalf("timeline POST: %v", err)
+	}
+	err := api.doGetJSON(context.Background(), server.URL+"/UserTweets", nil, nil, &result)
+	if err == nil || err.Error() != "GET request failed: HTTP 401 (X code=32)" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	err = twitterRequestError("GET", 403, "", []byte("private-response"), io.ErrUnexpectedEOF)
+	if err.Error() != "GET request failed: HTTP 403 (X 未提供可解析的错误码)" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

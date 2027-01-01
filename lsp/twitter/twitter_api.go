@@ -1280,6 +1280,7 @@ func (t *TwitterAPI) doPost(ctx context.Context, apiURL string, body []byte, out
 		requests.HeaderOption("sec-fetch-site", "same-origin"),
 		requests.HeaderOption("Referer", "https://x.com/home"),
 		requests.HeaderOption("X-Twitter-Active-User", "yes"),
+		requests.HeaderOption("X-Twitter-Auth-Type", "OAuth2Session"),
 		requests.CookieOption("ct0", ct0),
 		requests.CookieOption("auth_token", authToken),
 		requests.RetryOption(1), // 降低重试次数，避免被识别为机器人
@@ -1294,7 +1295,7 @@ func (t *TwitterAPI) doPost(ctx context.Context, apiURL string, body []byte, out
 			return fmt.Errorf("rate limit exceeded (429)")
 		}
 		apiError()
-		return fmt.Errorf("POST request failed: %w", err)
+		return twitterRequestError("POST", httpCode, encoding, rawResp, err)
 	}
 
 	decompressed, err := encoding.decode(rawResp)
@@ -1361,6 +1362,7 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 		requests.HeaderOption("sec-fetch-site", "same-origin"),
 		requests.HeaderOption("Referer", "https://x.com/home"),
 		requests.HeaderOption("X-Twitter-Active-User", "yes"),
+		requests.HeaderOption("X-Twitter-Auth-Type", "OAuth2Session"),
 		requests.CookieOption("ct0", ct0),
 		requests.CookieOption("auth_token", authToken),
 		requests.RetryOption(1), // 降低重试次数，避免被识别为机器人
@@ -1377,7 +1379,7 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 			return fmt.Errorf("rate limit exceeded (429)")
 		}
 		apiError()
-		return fmt.Errorf("GET request failed: %w", err)
+		return twitterRequestError("GET", httpCode, encoding, rawResp, err)
 	}
 
 	decompressed, err := encoding.decode(rawResp)
@@ -1400,6 +1402,27 @@ func (t *TwitterAPI) doGetJSON(ctx context.Context, apiURL string, variables, fe
 
 	apiSuccess()
 	return nil
+}
+
+// 错误会作为群消息发送。仅提取 X 的数字错误码，不转发响应原文、URL 或凭据。
+func twitterRequestError(operation string, status int, encoding responseEncoding, raw []byte, cause error) error {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return fmt.Errorf("%s request failed: %w", operation, cause)
+	}
+	var payload struct {
+		Errors []struct {
+			Code int `json:"code"`
+		} `json:"errors"`
+	}
+	body, err := encoding.decode(raw)
+	if err == nil && json.Unmarshal(body, &payload) == nil {
+		for _, issue := range payload.Errors {
+			if issue.Code > 0 {
+				return fmt.Errorf("%s request failed: HTTP %d (X code=%d)", operation, status, issue.Code)
+			}
+		}
+	}
+	return fmt.Errorf("%s request failed: HTTP %d (X 未提供可解析的错误码)", operation, status)
 }
 
 // Brotli 没有固定的魔数。按每个请求自己的响应头选择解码器，避免将压缩数据直接传给 JSON 解析器。
@@ -1929,7 +1952,7 @@ func (t *TwitterAPI) followUnfollow(ctx context.Context, userId, action string) 
 			return fmt.Errorf("rate limit exceeded (429)")
 		}
 		apiError()
-		return fmt.Errorf("follow/unfollow request failed: %w", err)
+		return twitterRequestError("follow/unfollow", httpCode, encoding, rawResp, err)
 	}
 
 	decompressed, err := encoding.decode(rawResp)
@@ -2055,7 +2078,7 @@ func (t *TwitterAPI) queryProfile(ctx context.Context, screenName, baseURL strin
 			return nil, fmt.Errorf("rate limit exceeded (429)")
 		}
 		apiError()
-		return nil, fmt.Errorf("ProfileSpotlightsQuery request failed: %w", err)
+		return nil, twitterRequestError("ProfileSpotlightsQuery", httpCode, encoding, rawResp, err)
 	}
 
 	decompressed, err := encoding.decode(rawResp)
