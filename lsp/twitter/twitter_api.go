@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -2069,35 +2070,8 @@ func (t *TwitterAPI) queryProfile(ctx context.Context, screenName, baseURL strin
 		return nil, fmt.Errorf("rate limit exceeded (429)")
 	}
 
-	var resp struct {
-		Data struct {
-			UserResultByScreenName struct {
-				Result struct {
-					Typename string `json:"__typename"`
-					Core     struct {
-						Name       string `json:"name"`
-						ScreenName string `json:"screen_name"`
-					} `json:"core"`
-					ID                       string `json:"id"`
-					RelationshipPerspectives struct {
-						Following bool `json:"following"`
-					} `json:"relationship_perspectives"`
-				} `json:"result"`
-			} `json:"user_result_by_screen_name"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-			Code    int    `json:"code"`
-		} `json:"errors"`
-	}
-
-	if err := json.Unmarshal(decompressed, &resp); err != nil {
-		apiError()
-		return nil, fmt.Errorf("failed to parse ProfileSpotlightsQuery response: %w", err)
-	}
-
-	if len(resp.Errors) > 0 {
-		err := fmt.Errorf("ProfileSpotlightsQuery error: %s", resp.Errors[0].Message)
+	profile, err := parseProfileResponse(decompressed, screenName, apiFetchModeNeedsFollow())
+	if err != nil {
 		apiError()
 		// 检测 queryId 失效，自动刷新并重试一次
 		if !refreshed && IsQueryNotFoundError(err) {
@@ -2112,13 +2086,70 @@ func (t *TwitterAPI) queryProfile(ctx context.Context, screenName, baseURL strin
 		return nil, err
 	}
 
-	result := &resp.Data.UserResultByScreenName.Result
 	apiSuccess()
+	return profile, nil
+}
+
+// GraphQL 可以同时返回公开资料和管理字段的权限错误。仅接受已知的管理字段错误。
+func profileAdminFieldDenied(message string) bool {
+	groups, ok := strings.CutPrefix(message, "Authorization: Denied by access control: ")
+	if !ok {
+		return false
+	}
+	for _, group := range strings.Split(groups, ";") {
+		switch strings.TrimSpace(group) {
+		case "Missing LdapGroup(ident-verification-data-admins)", "Missing LdapGroup(b4b-onboarding-admins)":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func parseProfileResponse(body []byte, requested string, needsFollow bool) (*UserProfileInfo, error) {
+	var resp struct {
+		Data struct {
+			UserResultByScreenName struct {
+				Result struct {
+					Typename                 string       `json:"__typename"`
+					Core                     UserCoreInfo `json:"core"`
+					ID                       string       `json:"id"`
+					RestID                   string       `json:"rest_id"`
+					RelationshipPerspectives struct {
+						Following *bool `json:"following"`
+					} `json:"relationship_perspectives"`
+				} `json:"result"`
+			} `json:"user_result_by_screen_name"`
+		} `json:"data"`
+		Errors []GraphQLError `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("failed to parse ProfileSpotlightsQuery response: %w", err)
+	}
+	for _, issue := range resp.Errors {
+		if !profileAdminFieldDenied(issue.Message) {
+			return nil, fmt.Errorf("ProfileSpotlightsQuery error: %s", issue.Message)
+		}
+	}
+	result := &resp.Data.UserResultByScreenName.Result
+	id := result.RestID
+	if id == "" {
+		id = normalizeGraphQLUserID(result.ID)
+	}
+	numeric, err := strconv.ParseUint(id, 10, 64)
+	if err != nil || numeric == 0 || (result.Typename != "" && result.Typename != "User") ||
+		result.Core.ScreenName == "" || !strings.EqualFold(result.Core.ScreenName, requested) {
+		return nil, errors.New("ProfileSpotlightsQuery 未返回与请求账号匹配的公开资料或有效数字 ID")
+	}
+	following := result.RelationshipPerspectives.Following
+	if len(resp.Errors) > 0 && needsFollow && following == nil {
+		return nil, errors.New("ProfileSpotlightsQuery 未返回关注状态，已停止自动关注")
+	}
 	return &UserProfileInfo{
-		RestID:      normalizeGraphQLUserID(result.ID),
+		RestID:      id,
 		ScreenName:  result.Core.ScreenName,
 		Name:        result.Core.Name,
-		IsFollowing: resp.Data.UserResultByScreenName.Result.RelationshipPerspectives.Following,
+		IsFollowing: following != nil && *following,
 	}, nil
 }
 
